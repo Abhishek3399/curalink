@@ -1,0 +1,92 @@
+version: '3.9'
+
+services:
+  # ─── MongoDB ──────────────────────────────────────────────────────────────
+  mongo:
+    image: mongo:7.0
+    container_name: curalink_mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_DATABASE: curalink
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - curalink_net
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ─── Backend ──────────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: curalink_backend
+    restart: unless-stopped
+    environment:
+      PORT: 5000
+      NODE_ENV: production
+      MONGODB_URI: mongodb://mongo:27017/curalink
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_MODEL: llama3.2
+      NCBI_API_KEY: ${NCBI_API_KEY:-}
+      HF_API_TOKEN: ${HF_API_TOKEN:-}
+      CACHE_TTL: 3600
+      CLIENT_URL: ${CLIENT_URL:-http://localhost:3000}
+    ports:
+      - "5000:5000"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - curalink_net
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+
+  # ─── Frontend ─────────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: curalink_frontend
+    restart: unless-stopped
+    environment:
+      REACT_APP_API_URL: ${REACT_APP_API_URL:-http://localhost:5000}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    networks:
+      - curalink_net
+
+  # ─── Ollama (Local LLM Engine) ─────────────────────────────────────────────
+  # Optional: remove this service if using Ollama installed locally on host
+  ollama:
+    image: ollama/ollama:latest
+    container_name: curalink_ollama
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+    ports:
+      - "11434:11434"
+    networks:
+      - curalink_net
+    # Uncomment the following if you have an NVIDIA GPU:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+
+volumes:
+  mongo_data:
+  ollama_data:
+
+networks:
+  curalink_net:
+    driver: bridge
